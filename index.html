@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>XD-BUS PC 报站台</title>
+<style>
+  body{font-family:"Microsoft YaHei",system-ui,sans-serif;margin:0;background:#0e1a2b;color:#e8eef7}
+  header{padding:12px 18px;background:#12325a;display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:18px;margin:0}
+  .btn{padding:9px 18px;border:0;border-radius:8px;background:#2e7bf6;color:#fff;font-size:14px;cursor:pointer}
+  .btn.gray{background:#37507a}
+  .panel{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px;padding:14px 18px}
+  .card{background:#16283f;border-radius:10px;padding:10px 12px}
+  .card .k{font-size:11px;color:#9fb6d4;letter-spacing:1px}
+  .card .v{font-size:20px;font-weight:600;margin-top:4px;min-height:26px}
+  .stop{color:#ff6a6a}
+  .np{padding:14px 18px;text-align:center;background:#0f2238}
+  .np .label{font-size:11px;color:#9fb6d4;letter-spacing:2px}
+  .np .name{font-size:26px;font-weight:700;margin-top:4px;min-height:34px}
+  .start{display:block;width:320px;margin:10px auto;padding:12px;border:0;border-radius:10px;
+         background:#1fa864;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 18px 24px}
+  .grid button{padding:10px 4px;border:0;border-radius:8px;background:#1b3a5e;color:#e8eef7;font-size:13px;cursor:pointer}
+  .grid button:active{background:#2e7bf6}
+  .foot{font-size:11px;color:#7e93ad;text-align:center;padding-bottom:18px}
+  .log{font-family:Consolas,monospace;font-size:11px;color:#7e93ad;padding:0 18px 14px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>XD-BUS PC 报站台（USB 串口直连）</h1>
+  <button class="btn" id="conn">连接板子</button>
+</header>
+
+<div class="panel">
+  <div class="card"><div class="k">GPS</div><div class="v" id="gpsv">未连接</div></div>
+  <div class="card"><div class="k">当前位置（标定后）</div><div class="v" id="pos" style="font-size:13px">—</div></div>
+  <div class="card"><div class="k">最近站</div><div class="v" id="near">—</div></div>
+  <div class="card"><div class="k">站圈状态</div><div class="v" id="circ">车外</div></div>
+</div>
+
+<div class="np">
+  <div class="label">NOW PLAYING</div>
+  <div class="name" id="np">—</div>
+</div>
+<button class="start" id="start">开始接收报站（点一次解锁声音）</button>
+
+<div class="grid" id="grid"></div>
+<div class="log" id="log"></div>
+<div class="foot">Chrome / Edge 打开本页 · 板子 USB 直连电脑 · 到站自动播报（进圈 80m / 出圈 120m 滞回）</div>
+
+<audio id="au" preload="none"></audio>
+
+<script>
+/* ===== 站点表（与固件 stations.h 一致，坐标已含图面→实测标定语义） ===== */
+const NAMES = {
+  "001":"欢迎乘坐","002":"进站提示",
+  "010":"A楼","011":"B楼","012":"D楼","013":"丁香","014":"东门",
+  "015":"信远","016":"北操场","017":"南操场","018":"大学生活动中心",
+  "019":"家属区","020":"海棠","021":"生活服务区","022":"礼仪广场",
+  "023":"竹园","024":"综合楼","025":"综合楼东北",
+  "030":"转弯提示","031":"终点站"
+};
+const ST = [
+  ["010",341266139,1088292686,"A楼"],
+  ["011",341237208,1088318809,"B楼"],
+  ["012",341244651,1088341402,"D楼"],
+  ["013",341235732,1088293473,"丁香"],
+  ["014",341221785,1088371406,"东门"],
+  ["015",341245699,1088377821,"信远"],
+  ["016",341285655,1088304600,"北操场"],
+  ["017",341252301,1088284107,"南操场"],
+  ["018",341240217,1088312083,"大学生活动中心"],
+  ["019",341210489,1088300479,"家属区"],
+  ["020",341279428,1088319070,"海棠"],
+  ["021",341225117,1088266970,"生活服务区"],
+  ["022",341258134,1088350184,"礼仪广场"],
+  ["023",341274691,1088353874,"竹园"],
+  ["024",341268202,1088345032,"综合楼"],
+  ["025",341271145,1088358019,"综合楼东北"],
+];
+const ENTER_M = 80, EXIT_M = 120;
+
+const au = document.getElementById("au");
+let inside = -1;          // 站点表下标（滞回状态）
+let curId = "";
+
+/* ===== 站点按钮 ===== */
+const grid = document.getElementById("grid");
+for (const [id,, , name] of ST) {
+  const b = document.createElement("button");
+  b.textContent = name + " " + id;
+  b.onclick = () => play(id);
+  grid.appendChild(b);
+}
+
+function play(id) {
+  curId = id;
+  document.getElementById("np").textContent = "▶ " + (NAMES[id] || id);
+  au.src = "audio/" + id + ".mp3";
+  au.play().catch(() => {
+    document.getElementById("np").textContent = "点按重试";
+  });
+}
+
+/* 解锁：手势触发一次播放。圈内→播当前站；圈外→播欢迎语 */
+document.getElementById("start").onclick = () => {
+  if (inside >= 0) play(ST[inside][0]);
+  else play("001");
+};
+
+/* ===== 距离（与固件 gps_dist_m 同款近似，米） ===== */
+function distM(latA, lonA, latB, lonB) {
+  const dn = (latA - latB) * 111320 / 1e7;
+  const de = (lonA - lonB) * 92100 / 1e7;
+  return Math.hypot(dn, de);
+}
+
+/* ===== 到站判定（80/120 滞回） ===== */
+function judge(lat7, lon7) {
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < ST.length; i++) {
+    const d = distM(lat7, lon7, ST[i][1], ST[i][2]);
+    if (d < bd) { bd = d; best = i; }
+  }
+  document.getElementById("near").textContent = ST[best][3] + " " + Math.round(bd) + "m";
+  if (inside < 0) {
+    if (bd < ENTER_M) {
+      inside = best;
+      document.getElementById("circ").textContent = "STOP! " + ST[best][3];
+      document.getElementById("circ").classList.add("stop");
+      play(ST[best][0]);                    // 到站播报
+    }
+  } else {
+    const dIn = distM(lat7, lon7, ST[inside][1], ST[inside][2]);
+    if (dIn > EXIT_M) {
+      inside = -1;
+      document.getElementById("circ").textContent = "车外";
+      document.getElementById("circ").classList.remove("stop");
+    }
+  }
+}
+
+/* ===== Web Serial ===== */
+let port = null, reader = null;
+const logEl = document.getElementById("log");
+function log(s) {
+  logEl.textContent = (s + "\n" + logEl.textContent).split("\n").slice(0, 6).join("\n");
+}
+
+document.getElementById("conn").onclick = async () => {
+  if (!("serial" in navigator)) {
+    alert("此浏览器不支持 Web Serial，请用 Chrome / Edge 打开本页");
+    return;
+  }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+  } catch (e) { log("打开失败: " + e); return; }
+  document.getElementById("conn").textContent = "已连接";
+  document.getElementById("conn").classList.add("gray");
+  readLoop();
+};
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  let buf = "";
+  while (port && port.readable) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value);
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (!line.startsWith("$XD,")) continue;
+          const p = line.split(",");
+          const fix = +p[1], lat = +p[2], lon = +p[3];
+          document.getElementById("gpsv").textContent = fix ? "已定位" : "定位中…";
+          if (!fix) continue;
+          document.getElementById("pos").textContent =
+            (lat / 1e7).toFixed(6) + ", " + (lon / 1e7).toFixed(6);
+          judge(lat, lon);
+        }
+      }
+    } catch (e) {
+      log("串口断开: " + e);
+    } finally {
+      reader.releaseLock();
+    }
+    break;
+  }
+}
+</script>
+</body>
+</html>
